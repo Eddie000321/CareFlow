@@ -190,7 +190,7 @@ dotnet ef migrations remove
 ```
 
 ## Database Seeding
-The `Seed.cs` class provides bulk data generation for testing:
+`Seed.EnsureBigSeedAsync` in `Data/Seed.cs` can fill an empty database with bulk test data. No command calls it yet: in Development the API only adds one test owner and pet.
 - 20,000 owners
 - ~24,000 pets
 - Clinical notes and lab reports with realistic distributions
