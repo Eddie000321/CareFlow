@@ -87,39 +87,56 @@ public class ClinicalNotesController : ControllerBase
     }
 
     [HttpPost]
-    public async Task<ActionResult<ClinicalNote>> PostClinicalNote(ClinicalNote note)
+    public async Task<ActionResult<ClinicalNoteDto>> PostClinicalNote(ClinicalNoteRequest request)
     {
+        var pet = await _context.Pets.FindAsync(request.PetId);
+        if (pet == null)
+        {
+            return BadRequest("Cannot create a clinical note for a pet that does not exist.");
+        }
+
+        var note = new ClinicalNote
+        {
+            PetId = pet.Id,
+            // PostgreSQL's timestamptz columns only accept UTC values.
+            RecordedAt = request.RecordedAt?.ToUniversalTime() ?? DateTimeOffset.UtcNow,
+            Author = request.Author,
+            Content = request.Content
+        };
+
         _context.ClinicalNotes.Add(note);
         await _context.SaveChangesAsync();
 
-        return CreatedAtAction(nameof(GetClinicalNote), new { id = note.Id }, note);
+        return CreatedAtAction(nameof(GetClinicalNote), new { id = note.Id }, new ClinicalNoteDto
+        {
+            Id = note.Id,
+            PetId = note.PetId,
+            PetName = pet.Name,
+            RecordedAt = note.RecordedAt,
+            Author = note.Author,
+            Content = note.Content
+        });
     }
 
     [HttpPut("{id}")]
-    public async Task<IActionResult> PutClinicalNote(int id, ClinicalNote note)
+    public async Task<IActionResult> PutClinicalNote(int id, ClinicalNoteRequest request)
     {
-        if (id != note.Id)
+        var note = await _context.ClinicalNotes.FindAsync(id);
+        if (note == null)
         {
-            return BadRequest();
+            return NotFound();
         }
 
-        _context.Entry(note).State = EntityState.Modified;
+        if (!await _context.Pets.AnyAsync(pet => pet.Id == request.PetId))
+        {
+            return BadRequest("Cannot move a clinical note to a pet that does not exist.");
+        }
 
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!ClinicalNoteExists(id))
-            {
-                return NotFound();
-            }
-            else
-            {
-                throw;
-            }
-        }
+        note.PetId = request.PetId;
+        note.RecordedAt = request.RecordedAt?.ToUniversalTime() ?? note.RecordedAt;
+        note.Author = request.Author;
+        note.Content = request.Content;
+        await _context.SaveChangesAsync();
 
         return NoContent();
     }
@@ -137,10 +154,5 @@ public class ClinicalNotesController : ControllerBase
         await _context.SaveChangesAsync();
 
         return NoContent();
-    }
-
-    private bool ClinicalNoteExists(int id)
-    {
-        return _context.ClinicalNotes.Any(e => e.Id == id);
     }
 }

@@ -1,6 +1,34 @@
-@api_dotnet_HostAddress = http://localhost:5076
+@host = http://localhost:5076
 
-GET {{api_dotnet_HostAddress}}/weatherforecast/
-Accept: application/json
+### Register an owner
+POST {{host}}/api/owners
+Content-Type: application/json
 
-###
+{ "name": "Test Owner", "phone": "555-0123" }
+
+### Register a pet for owner 1
+POST {{host}}/api/pets
+Content-Type: application/json
+
+{ "ownerId": 1, "name": "Milo", "species": "Canine", "birthDate": "2022-04-03" }
+
+### Add a clinical note to pet 1
+POST {{host}}/api/clinicalnotes
+Content-Type: application/json
+
+{ "petId": 1, "author": "Dr. Kim", "content": "Weight stable." }
+
+### Open a lab report for pet 1
+POST {{host}}/api/labreports
+Content-Type: application/json
+
+{ "petId": 1, "testType": "CBC", "labName": "Main Lab", "status": "Prelim" }
+
+### Add a result to lab report 1
+POST {{host}}/api/labresults
+Content-Type: application/json
+
+{ "labReportId": 1, "analyteName": "White blood cells", "valueNumeric": 19.2, "refLow": 6, "refHigh": 17 }
+
+### Read the owner with their pets
+GET {{host}}/api/owners/1

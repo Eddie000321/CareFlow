@@ -107,7 +107,7 @@ public class PetsController : ControllerBase
     }
 
     [HttpPost]
-    public async Task<ActionResult<Pet>> PostPet(CreatePetRequest request)
+    public async Task<ActionResult<Pet>> PostPet(PetRequest request)
     {
         if (!await _context.Owners.AnyAsync(owner => owner.Id == request.OwnerId))
         {
@@ -130,30 +130,25 @@ public class PetsController : ControllerBase
     }
 
     [HttpPut("{id}")]
-    public async Task<IActionResult> PutPet(int id, Pet pet)
+    public async Task<IActionResult> PutPet(int id, PetRequest request)
     {
-        if (id != pet.Id)
+        var pet = await _context.Pets.FindAsync(id);
+        if (pet == null)
         {
-            return BadRequest();
+            return NotFound();
         }
 
-        _context.Entry(pet).State = EntityState.Modified;
+        if (!await _context.Owners.AnyAsync(owner => owner.Id == request.OwnerId))
+        {
+            return BadRequest("Cannot move a pet to an owner that does not exist.");
+        }
 
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!PetExists(id))
-            {
-                return NotFound();
-            }
-            else
-            {
-                throw;
-            }
-        }
+        pet.OwnerId = request.OwnerId;
+        pet.Name = request.Name;
+        pet.Species = request.Species;
+        pet.Breed = request.Breed;
+        pet.BirthDate = request.BirthDate!.Value;
+        await _context.SaveChangesAsync();
 
         return NoContent();
     }
@@ -181,9 +176,5 @@ public class PetsController : ControllerBase
 
         return NoContent();
     }
-
-    private bool PetExists(int id)
-    {
-        return _context.Pets.Any(e => e.Id == id);
-    }
 }
+

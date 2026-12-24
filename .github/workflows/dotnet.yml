@@ -53,4 +53,6 @@ jobs:
           dotnet ef database update --project api-dotnet/api-dotnet.csproj --startup-project api-dotnet/api-dotnet.csproj --configuration Release --no-build
 
       - name: Test
+        env:
+          CAREFLOW_TEST_POSTGRES_CONNECTION: Host=localhost;Port=5432;Database=careflow_ci;Username=postgres;Password=postgres
         run: dotnet test CareFlow.sln -c Release --no-build --nologo

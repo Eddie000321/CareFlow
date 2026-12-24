@@ -1,10 +1,45 @@
-# CareFlow - Animal Hospital EMR System
+# CareFlow
 
-## Project Overview
-CareFlow is the backend API for an **Animal Hospital Electronic Medical Record (EMR)** system.
-It efficiently stores and manages medical data such as patient (pet) information, owner information, clinical notes, test results, and lab reports, providing them via a REST API.
+**A .NET 9 and PostgreSQL backend for veterinary EMR-style workflows with
+explicit retention rules for clinical history.**
 
----
+[![CI](https://github.com/Eddie000321/CareFlow/actions/workflows/dotnet.yml/badge.svg)](https://github.com/Eddie000321/CareFlow/actions/workflows/dotnet.yml)
+[![Portfolio case study](https://img.shields.io/badge/Portfolio-Case_Study-006f9c)](https://eddie000321.github.io/#case-careflow)
+![.NET 9](https://img.shields.io/badge/.NET-9-512BD4?logo=dotnet)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-29_passing-587812)
+
+CareFlow manages owners, pets, clinical notes, lab reports, and lab results
+through documented REST APIs. The project focuses on domain lifecycle rather
+than disconnected CRUD: API guards, EF Core relationship configuration,
+migrations, and tests all express the same retention policy.
+
+## At a glance
+
+| Area | Evidence |
+| --- | --- |
+| Domain | Owners, pets, clinical notes, lab reports, and lab results |
+| Verification | 29 tests, including HTTP workflows on PostgreSQL 16 in CI; Release build with zero warnings and errors |
+| Database contract | EF Core migrations checked against the runtime model and clean PostgreSQL 16 |
+| Security posture | Zero known NuGet vulnerabilities at the verified project snapshot |
+| Current boundary | Prototype; authentication, soft delete, and audit history are not implemented |
+
+## Domain lifecycle
+
+```mermaid
+flowchart LR
+    Owner -->|owns| Pet
+    Pet --> ClinicalNote[Clinical note]
+    Pet --> LabReport[Lab report]
+    LabReport --> LabResult[Lab result]
+    Delete[Delete request] --> Guard{Dependent history?}
+    Guard -->|yes| Block[Block deletion]
+    Guard -->|no| Apply[Apply deletion]
+```
+
+The diagram describes the implemented retention direction, not a production
+compliance claim. Restrictive foreign keys protect retained relationships even
+when controller-level checks race.
 
 ## Project Goals
 1.  **Centralized Medical Data Management**
@@ -160,18 +195,22 @@ The same restore/build/test sequence runs for pushes and pull requests through
 applies all EF migrations twice; the second application verifies that the
 current migration set is idempotent on the resulting schema.
 
-The xUnit suite covers pet age-label boundaries, owner/pet retention guards,
-request validation for bounded lab metadata,
-runtime-to-migration schema consistency, and an in-memory HTTP workflow through
-the real ASP.NET Core middleware and controller pipeline. A PostgreSQL-backed
-integration suite remains future work.
+The 29-test xUnit suite covers pet age-label boundaries, owner/pet retention
+guards, request validation for bounded lab metadata, runtime-to-migration
+schema consistency, and HTTP workflows that create, read, and update every
+record type through the real ASP.NET Core middleware and controller pipeline.
+The normal local suite runs 28 dependency-free tests and reports the PostgreSQL
+provider contract as one explicit skip when `CAREFLOW_TEST_POSTGRES_CONNECTION`
+is absent. CI sets that variable, so all 29 tests run and owners, pets, notes,
+and lab records persist through the real Npgsql provider and PostgreSQL
+constraints.
 
 ## Case Study: Retention-Safe Schema Evolution
 
-- **Problem:** Controller guards protected clinical history, but the checked-in EF snapshot still described cascading deletes and the pet-create endpoint exposed an EF navigation property as part of its request contract.
-- **Decision:** Add a reviewed migration that aligns foreign keys, query indexes, and bounded lab metadata with the runtime model, plus a focused `CreatePetRequest` DTO that accepts `ownerId` without requiring a nested owner entity. Length preflight checks stop the migration instead of silently trimming existing data.
-- **Verification:** A schema-contract test fails when the runtime model and latest snapshot diverge, `WebApplicationFactory` tests exercise the HTTP workflow and exact validation errors for bounded lab fields, and GitHub Actions applies the complete migration chain to an ephemeral PostgreSQL 16 database.
-- **Limits:** PostgreSQL CI proves clean-database migration and idempotency only; it does not validate the migration against representative existing data. HTTP persistence tests still use EF's in-memory provider, and authentication, soft delete, and audit history are not implemented. Running this migration's `Down` method intentionally restores the legacy cascade-delete actions, so downgrade requires an explicit retention-risk review. The API is unversioned despite the pet-create contract change, concurrent delete/dependency races are protected by restrictive foreign keys but are not normalized to a stable conflict response, and multi-navigation lab-report query plans have not been profiled at realistic cardinality.
+- **Problem:** Controller guards protected clinical history, but the checked-in EF snapshot still described cascading deletes and the write endpoints exposed EF navigation properties as part of their request contracts.
+- **Decision:** Add a reviewed migration that aligns foreign keys, query indexes, and bounded lab metadata with the runtime model, plus a focused request DTO for each write endpoint, so clients send `ownerId`, `petId`, or `labReportId` and never a nested entity. Length preflight checks stop the migration instead of silently trimming existing data.
+- **Verification:** A schema-contract test fails when the runtime model and latest snapshot diverge, `WebApplicationFactory` tests exercise exact validation errors, and GitHub Actions applies the complete migration chain to ephemeral PostgreSQL 16 before running a real-provider HTTP workflow across owners, pets, notes, and lab records.
+- **Limits:** PostgreSQL CI uses a clean ephemeral schema; it does not validate the migration against representative existing data. Authentication, soft delete, and audit history are not implemented. Running this migration's `Down` method intentionally restores the legacy cascade-delete actions, so downgrade requires an explicit retention-risk review. The API is unversioned despite the request-contract changes, concurrent delete/dependency races are protected by restrictive foreign keys but are not normalized to a stable conflict response, and multi-navigation lab-report query plans have not been profiled at realistic cardinality.
 - **Learning:** Retention rules are stronger when API behavior, database constraints, migration artifacts, and automated evidence all express the same policy.
 
 ---
@@ -179,6 +218,6 @@ integration suite remains future work.
 ## Future Plans
 -   User authentication and role-based access control.
 -   Soft delete and audit trail for retained medical records.
--   PostgreSQL-backed HTTP integration tests for main API workflows.
+-   Expand PostgreSQL-backed HTTP integration to concurrent retention conflicts.
 -   Real-time clinical note synchronization (SignalR).
 -   Cloud deployment (Azure or AWS).
