@@ -2,7 +2,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace api_dotnet.Domain.Dtos;
 
-public sealed class CreatePetRequest
+public sealed class PetRequest
 {
     [Range(1, int.MaxValue)]
     public int OwnerId { get; init; }

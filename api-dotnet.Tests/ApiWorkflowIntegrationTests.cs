@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using api_dotnet.Data;
 using api_dotnet.Domain;
@@ -117,7 +118,7 @@ public sealed class ApiWorkflowIntegrationTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
         Assert.NotNull(problem);
-        Assert.Contains(nameof(CreatePetRequest.BirthDate), problem.Errors.Keys);
+        Assert.Contains(nameof(PetRequest.BirthDate), problem.Errors.Keys);
     }
 
     [Fact]
@@ -167,6 +168,170 @@ public sealed class ApiWorkflowIntegrationTests
         Assert.NotNull(problem);
         Assert.Contains(nameof(LabResult.Units), problem.Errors.Keys);
         Assert.Contains(nameof(LabResult.Flag), problem.Errors.Keys);
+    }
+
+    [Fact]
+    public async Task ClinicalRecordWorkflow_CreatesReadsAndUpdatesEveryRecordType()
+    {
+        await using var factory = new CareFlowApiFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost")
+        });
+        var (_, petId) = await CreateOwnerWithPetAsync(client);
+
+        var noteId = await CreateAsync(client, "/api/clinicalnotes", new
+        {
+            petId,
+            recordedAt = "2026-03-02T09:30:00-05:00",
+            author = "Dr. Kim",
+            content = "Weight stable."
+        });
+        await UpdateAsync(client, $"/api/clinicalnotes/{noteId}", new
+        {
+            petId,
+            author = "Dr. Kim",
+            content = "Weight stable. Recheck in six months."
+        });
+
+        var note = await client.GetFromJsonAsync<ClinicalNoteDto>($"/api/clinicalnotes/{noteId}");
+        Assert.NotNull(note);
+        Assert.Equal("Milo", note.PetName);
+        Assert.Equal("Weight stable. Recheck in six months.", note.Content);
+        // Stored as UTC, the only offset PostgreSQL accepts, and kept by the update.
+        Assert.Equal(TimeSpan.Zero, note.RecordedAt.Offset);
+        Assert.Equal(new DateTimeOffset(2026, 3, 2, 14, 30, 0, TimeSpan.Zero), note.RecordedAt);
+
+        var reportId = await CreateAsync(client, "/api/labreports", new
+        {
+            petId,
+            testType = "CBC",
+            labName = "Main Lab",
+            status = "Prelim"
+        });
+        var resultId = await CreateAsync(client, "/api/labresults", new
+        {
+            labReportId = reportId,
+            analyteCode = "WBC",
+            analyteName = "White blood cells",
+            valueNumeric = 19.2,
+            refLow = 6.0,
+            refHigh = 17.0
+        });
+        var result = await client.GetFromJsonAsync<LabResultWithReportDto>($"/api/labresults/{resultId}");
+        Assert.NotNull(result);
+        Assert.Equal("High", result.Status);
+        Assert.Equal("CBC", result.TestType);
+        Assert.Equal("Milo", result.PetName);
+
+        await UpdateAsync(client, $"/api/labresults/{resultId}", new
+        {
+            labReportId = reportId,
+            analyteCode = "WBC",
+            analyteName = "White blood cells",
+            valueNumeric = 12.0,
+            refLow = 6.0,
+            refHigh = 17.0
+        });
+        await UpdateAsync(client, $"/api/labreports/{reportId}", new
+        {
+            petId,
+            testType = "CBC",
+            labName = "Main Lab",
+            status = "Final"
+        });
+
+        var report = await client.GetFromJsonAsync<LabReportDto>($"/api/labreports/{reportId}");
+        Assert.NotNull(report);
+        Assert.Equal("Final", report.Status);
+        Assert.Equal(1, report.ResultCount);
+        var results = await client.GetFromJsonAsync<List<LabResultDto>>($"/api/labresults/report/{reportId}");
+        Assert.NotNull(results);
+        Assert.Equal("Normal", Assert.Single(results).Status);
+    }
+
+    [Fact]
+    public async Task GetOwner_ReturnsPets_AndAcceptsTheSameBodyBack()
+    {
+        await using var factory = new CareFlowApiFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost")
+        });
+        var (ownerId, petId) = await CreateOwnerWithPetAsync(client);
+
+        var response = await client.GetAsync($"/api/owners/{ownerId}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        var owner = JsonSerializer.Deserialize<OwnerDetailDto>(body, JsonSerializerOptions.Web);
+        Assert.NotNull(owner);
+        Assert.Equal(petId, Assert.Single(owner.Pets).Id);
+
+        await UpdateAsync(client, $"/api/owners/{ownerId}", JsonSerializer.Deserialize<JsonElement>(body));
+        await UpdateAsync(client, $"/api/pets/{petId}", new
+        {
+            ownerId,
+            name = "Milo",
+            species = "Canine",
+            breed = "Beagle",
+            birthDate = "2022-04-03"
+        });
+        var pet = await client.GetFromJsonAsync<PetDto>($"/api/pets/{petId}");
+        Assert.NotNull(pet);
+        Assert.Equal("Beagle", pet.Breed);
+    }
+
+    [Theory]
+    [InlineData("/api/clinicalnotes", """{"petId":404,"content":"Note"}""", "pet that does not exist")]
+    [InlineData("/api/labreports", """{"petId":404,"testType":"CBC"}""", "pet that does not exist")]
+    [InlineData("/api/labresults", """{"labReportId":404,"analyteName":"WBC"}""", "lab report that does not exist")]
+    public async Task PostRecord_ReturnsBadRequest_WhenItsParentDoesNotExist(
+        string path, string json, string expected)
+    {
+        await using var factory = new CareFlowApiFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost")
+        });
+
+        var response = await client.PostAsync(path, new StringContent(json, Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(expected, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    private static async Task<(int OwnerId, int PetId)> CreateOwnerWithPetAsync(HttpClient client)
+    {
+        var ownerId = await CreateAsync(client, "/api/owners", new
+        {
+            name = "HTTP Test Owner",
+            phone = "555-0199"
+        });
+        var petId = await CreateAsync(client, "/api/pets", new
+        {
+            ownerId,
+            name = "Milo",
+            species = "Canine",
+            birthDate = "2022-04-03"
+        });
+        return (ownerId, petId);
+    }
+
+    private static async Task<int> CreateAsync(HttpClient client, string path, object body)
+    {
+        var response = await client.PostAsJsonAsync(path, body);
+        Assert.True(
+            response.StatusCode == HttpStatusCode.Created,
+            $"POST {path}: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+        return await ReadIdAsync(response);
+    }
+
+    private static async Task UpdateAsync(HttpClient client, string path, object body)
+    {
+        var response = await client.PutAsJsonAsync(path, body);
+        Assert.True(
+            response.StatusCode == HttpStatusCode.NoContent,
+            $"PUT {path}: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
     }
 
     private static async Task<int> ReadIdAsync(HttpResponseMessage response)

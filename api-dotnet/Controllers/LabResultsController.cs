@@ -140,39 +140,58 @@ public class LabResultsController : ControllerBase
     }
 
     [HttpPost]
-    public async Task<ActionResult<LabResult>> PostLabResult(LabResult result)
+    public async Task<ActionResult<LabResultWithReportDto>> PostLabResult(LabResultRequest request)
     {
+        var report = await _context.LabReports
+            .Include(r => r.Pet)
+            .FirstOrDefaultAsync(r => r.Id == request.LabReportId);
+        if (report == null)
+        {
+            return BadRequest("Cannot add a result to a lab report that does not exist.");
+        }
+
+        var result = new LabResult { LabReportId = report.Id };
+        Apply(request, result);
+
         _context.LabResults.Add(result);
         await _context.SaveChangesAsync();
 
-        return CreatedAtAction(nameof(GetLabResult), new { id = result.Id }, result);
+        return CreatedAtAction(nameof(GetLabResult), new { id = result.Id }, new LabResultWithReportDto
+        {
+            Id = result.Id,
+            LabReportId = result.LabReportId,
+            AnalyteCode = result.AnalyteCode,
+            AnalyteName = result.AnalyteName,
+            ValueNumeric = result.ValueNumeric,
+            ValueText = result.ValueText,
+            Units = result.Units,
+            RefLow = result.RefLow,
+            RefHigh = result.RefHigh,
+            Flag = result.Flag,
+            Status = DetermineStatus(result.ValueNumeric, result.RefLow, result.RefHigh, result.Flag),
+            PetName = report.Pet.Name,
+            TestType = report.TestType.ToString(),
+            ReportedAt = report.ReportedAt
+        });
     }
 
     [HttpPut("{id}")]
-    public async Task<IActionResult> PutLabResult(int id, LabResult result)
+    public async Task<IActionResult> PutLabResult(int id, LabResultRequest request)
     {
-        if (id != result.Id)
+        var result = await _context.LabResults.FindAsync(id);
+        if (result == null)
         {
-            return BadRequest();
+            return NotFound();
         }
 
-        _context.Entry(result).State = EntityState.Modified;
+        if (!await _context.LabReports.AnyAsync(report => report.Id == request.LabReportId))
+        {
+            return BadRequest("Cannot move a result to a lab report that does not exist.");
+        }
 
-        try
-        {
-            await _context.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!LabResultExists(id))
-            {
-                return NotFound();
-            }
-            else
-            {
-                throw;
-            }
-        }
+        result.LabReportId = request.LabReportId;
+        Apply(request, result);
+        await _context.SaveChangesAsync();
 
         return NoContent();
     }
@@ -192,9 +211,16 @@ public class LabResultsController : ControllerBase
         return NoContent();
     }
 
-    private bool LabResultExists(int id)
+    private static void Apply(LabResultRequest request, LabResult result)
     {
-        return _context.LabResults.Any(e => e.Id == id);
+        result.AnalyteCode = request.AnalyteCode ?? "";
+        result.AnalyteName = request.AnalyteName;
+        result.ValueNumeric = request.ValueNumeric;
+        result.ValueText = request.ValueText;
+        result.Units = request.Units;
+        result.RefLow = request.RefLow;
+        result.RefHigh = request.RefHigh;
+        result.Flag = request.Flag;
     }
 
     private static string DetermineStatus(decimal? value, decimal? refLow, decimal? refHigh, string? flag)
